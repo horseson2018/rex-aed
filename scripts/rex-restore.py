@@ -138,6 +138,14 @@ def list_snapshots(base_dir: Path, limit: int = 15) -> int:
 
     if not found_any:
         print("No snapshots found yet. Run rex-snapshot.py first.")
+    if sys.platform == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / "com.local.rex-snapshot.plist"
+        if not plist.is_file():
+            sched = Path(__file__).resolve().parent / "rex-aed-schedule.sh"
+            print(
+                f"[Tip] Periodic macOS launchd timer is not installed. "
+                f"Run `{sched} install --interval 300`"
+            )
     return 0
 
 
@@ -465,7 +473,7 @@ def rebuild_session(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Rex-AED: restore Rex state from a rex-snapshot.py JSON file."
+        description="rex-aed: restore Rex state from a rex-snapshot.py JSON file."
     )
     parser.add_argument(
         "--snapshot-dir",

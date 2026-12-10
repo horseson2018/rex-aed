@@ -718,8 +718,21 @@ def evaluate_protection(
     return True, server_restarted, ""
 
 
+def print_schedule_tip_if_missing() -> None:
+    """On macOS, remind humans/agents when the launchd periodic timer is missing."""
+    if sys.platform != "darwin":
+        return
+    plist = Path.home() / "Library" / "LaunchAgents" / "com.local.rex-snapshot.plist"
+    if not plist.is_file():
+        sched = Path(__file__).resolve().parent / "rex-aed-schedule.sh"
+        print(
+            f"[rex-aed] tip: periodic launchd timer is not installed; "
+            f"run `{sched} install --interval 300`"
+        )
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Rex-AED: take a protected recovery snapshot of Rex.")
+    parser = argparse.ArgumentParser(description="rex-aed: take a protected recovery snapshot of Rex.")
     parser.add_argument(
         "--out-dir",
         default=os.path.expanduser("~/.local/state/rex/snapshots"),
@@ -792,6 +805,7 @@ def main() -> int:
                 f"[rex-aed] {snapshot['captured_at']} | PROTECTED latest.json ({guard_reason}){arch_note} | "
                 f"saved live view to latest-live.json (use --force to accept as new baseline)"
             )
+            print_schedule_tip_if_missing()
         return 0
 
     sig = compute_structural_signature(snapshot)
@@ -836,6 +850,7 @@ def main() -> int:
             f"{s['session_count']} sessions, {s['window_count']} tabs, {s['block_count']} panes, "
             f"{s['active_program_count']} active | {tag}{arch_note}"
         )
+        print_schedule_tip_if_missing()
     return 0
 
 

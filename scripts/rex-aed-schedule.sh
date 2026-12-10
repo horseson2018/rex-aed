@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# rex-aed-schedule.sh — Install, inspect, trigger, or uninstall the macOS launchd
-# periodic snapshot job for Rex-AED.
+# rex-aed-schedule.sh — Install, inspect, diagnose, trigger, or uninstall the
+# macOS launchd periodic snapshot job for rex-aed.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,11 +22,22 @@ find_python() {
   return 1
 }
 
+find_rex() {
+  for cand in "$(command -v rex || true)" /opt/homebrew/bin/rex /usr/local/bin/rex "$HOME/.local/bin/rex"; do
+    if [[ -n "$cand" && -x "$cand" ]]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
 usage() {
   cat <<EOF
 Usage: $(basename "$0") <command> [options]
 
 Commands:
+  doctor                        Run health check (rex, launchd timer, plist path, snapshots)
   install [--interval SECONDS]  Install/update launchd job (default: 300s)
   status                        Show launchd job status & recent logs
   run [snapshot args...]        Run rex-snapshot.py immediately (e.g. --force)
@@ -99,6 +110,115 @@ PLIST
     launchctl bootout "gui/${UID_NUM}/${LABEL}" 2>/dev/null || true
     launchctl bootstrap "gui/${UID_NUM}" "$PLIST_PATH"
     echo "[rex-aed] Installed ${LABEL} (interval=${INTERVAL}s) -> ${PLIST_PATH}"
+    ;;
+
+  doctor)
+    echo "=== rex-aed doctor ==="
+    NEEDS_SETUP=0
+    NEEDS_REPAIR=0
+    GUARD_ACTIVE=0
+
+    # 1. Check rex CLI & running server
+    if REX_BIN="$(find_rex)"; then
+      if "$REX_BIN" --autostart=false ls --json >/dev/null 2>&1; then
+        echo "[ok]   rex server reachable ($REX_BIN)"
+      else
+        echo "[warn] rex CLI found ($REX_BIN), but Rex server is not currently running"
+      fi
+    else
+      echo "[fail] rex CLI not found in PATH"
+      NEEDS_REPAIR=1
+    fi
+
+    # 2. Check launchd timer & plist target path
+    if [[ ! -f "$PLIST_PATH" ]]; then
+      echo "[warn] launchd periodic timer is NOT installed ($PLIST_PATH missing)"
+      echo "       -> run: $SCRIPT_DIR/rex-aed-schedule.sh install --interval 300"
+      NEEDS_SETUP=1
+    else
+      PLIST_TARGET="$(plutil -extract ProgramArguments.1 raw "$PLIST_PATH" 2>/dev/null || true)"
+      PLIST_INTERVAL="$(plutil -extract StartInterval raw "$PLIST_PATH" 2>/dev/null || echo 300)"
+      if [[ -z "$PLIST_TARGET" || ! -f "$PLIST_TARGET" ]]; then
+        echo "[fail] launchd plist points to missing script: ${PLIST_TARGET:-<empty>}"
+        echo "       -> repair: $SCRIPT_DIR/rex-aed-schedule.sh install --interval ${PLIST_INTERVAL}"
+        NEEDS_REPAIR=1
+      elif [[ "$PLIST_TARGET" != "$SNAPSHOT_SCRIPT" ]]; then
+        echo "[warn] launchd plist points to a different copy: $PLIST_TARGET (current: $SNAPSHOT_SCRIPT)"
+        echo "       -> update: $SCRIPT_DIR/rex-aed-schedule.sh install --interval ${PLIST_INTERVAL}"
+        NEEDS_REPAIR=1
+      elif launchctl print "gui/${UID_NUM}/${LABEL}" >/dev/null 2>&1; then
+        LAST_EXIT="$(launchctl print "gui/${UID_NUM}/${LABEL}" 2>/dev/null | awk -F'= ' '/last exit code =/{print $2; exit}')"
+        echo "[ok]   launchd timer active (${LABEL}, interval=${PLIST_INTERVAL}s, last_exit=${LAST_EXIT:-n/a})"
+      else
+        echo "[fail] launchd plist exists but job is NOT loaded in gui/${UID_NUM}"
+        echo "       -> repair: $SCRIPT_DIR/rex-aed-schedule.sh install --interval ${PLIST_INTERVAL}"
+        NEEDS_REPAIR=1
+      fi
+    fi
+
+    # 3. Check snapshots & anti-clobber guard status
+    LATEST_JSON="$SNAP_DIR/latest.json"
+    LATEST_LIVE="$SNAP_DIR/latest-live.json"
+    if [[ ! -f "$LATEST_JSON" ]]; then
+      echo "[warn] no protected snapshot yet ($LATEST_JSON missing)"
+      NEEDS_SETUP=1
+    else
+      PYTHON_BIN="$(find_python)"
+      "$PYTHON_BIN" - "$LATEST_JSON" "$LATEST_LIVE" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+latest = Path(sys.argv[1])
+live = Path(sys.argv[2])
+try:
+    data = json.loads(latest.read_text(encoding="utf-8"))
+except Exception as exc:
+    print(f"[fail] latest.json unreadable: {exc}")
+    sys.exit(0)
+
+s = data.get("summary") or {}
+cap = data.get("captured_at") or ""
+age_str = ""
+try:
+    dt = datetime.fromisoformat(cap)
+    age_min = int((datetime.now(dt.tzinfo or timezone.utc) - dt).total_seconds() // 60)
+    age_str = f", {age_min}m ago"
+except Exception:
+    pass
+
+print(
+    f"[ok]   latest.json: {cap[:19]}{age_str} | "
+    f"{s.get('session_count','?')}S/{s.get('window_count','?')}T/{s.get('block_count','?')}P | "
+    f"active={s.get('active_program_count','?')}"
+)
+if live.is_file():
+    try:
+        ldata = json.loads(live.read_text(encoding="utf-8"))
+        ls = ldata.get("summary") or {}
+        print(
+            f"[warn] anti-clobber protection ACTIVE: latest-live.json ({str(ldata.get('captured_at',''))[:19]}, "
+            f"active={ls.get('active_program_count','?')}) blocked from overwriting latest.json"
+        )
+    except Exception:
+        print("[warn] anti-clobber protection ACTIVE: latest-live.json present")
+PY
+      if [[ -f "$LATEST_LIVE" ]]; then
+        GUARD_ACTIVE=1
+      fi
+    fi
+
+    # 4. Summary status tag for agents & humans
+    echo ""
+    if [[ "$NEEDS_REPAIR" -eq 1 ]]; then
+      echo "Status: NEEDS_REPAIR"
+    elif [[ "$NEEDS_SETUP" -eq 1 ]]; then
+      echo "Status: NEEDS_SETUP"
+    elif [[ "$GUARD_ACTIVE" -eq 1 ]]; then
+      echo "Status: PROTECTED (recovery pending or run rex-snapshot.py --force to accept new baseline)"
+    else
+      echo "Status: OK"
+    fi
     ;;
 
   status)

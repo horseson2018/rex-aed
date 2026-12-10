@@ -13,7 +13,7 @@
   - `--into-existing`: Matches live sessions/tabs/panes and only resumes idle panes (busy panes are skipped).
   - Full rebuild mode: Recreates missing sessions, tabs, split trees, floating layers, cwds, focus, and tools.
   - `--resume-mode safe|all|none` and `--dry-run` preview.
-- **macOS `launchd` scheduling**: Built-in helper (`rex-aed-schedule.sh`) for periodic snapshots (default every 5 minutes).
+- **Built-in health check & macOS `launchd` scheduling**: `rex-aed-schedule.sh doctor` verifies `rex`, timer installation, plist path integrity, and snapshot guard state; `install` enables 5-minute periodic snapshots with immediate initial capture.
 
 ## Installation
 
@@ -31,25 +31,27 @@ git clone https://github.com/horseson2018/rex-aed.git ~/.agents/skills/rex-aed
 
 ## Quick Start
 
+After installing the skill, enable the periodic timer right away (or ask your AI agent to "set up rex-aed") so snapshots are ready before a crash happens:
+
 ```bash
-# Install 5-minute periodic snapshots (macOS launchd)
+# 1. Install 5-minute periodic snapshots (macOS launchd; takes first snapshot immediately)
 ~/.agents/skills/rex-aed/scripts/rex-aed-schedule.sh install --interval 300
 
-# Inspect available snapshots and schedule status
+# 2. Run health check & list snapshots
+~/.agents/skills/rex-aed/scripts/rex-aed-schedule.sh doctor
 ~/.agents/skills/rex-aed/scripts/rex-restore.py --list
-~/.agents/skills/rex-aed/scripts/rex-aed-schedule.sh status
 
-# Take a manual protected snapshot (or accept current state as baseline with --force)
+# 3. Take a manual protected snapshot (or accept current state as baseline with --force)
 ~/.agents/skills/rex-aed/scripts/rex-snapshot.py
 
-# Preview in-place restore after a Rex restart
+# 4. Preview in-place restore after a Rex restart
 ~/.agents/skills/rex-aed/scripts/rex-restore.py --into-existing --resume-mode safe --dry-run
 
-# Execute restore (use --resume-mode all to also start dev servers & ssh)
+# 5. Execute restore (use --resume-mode all to also start dev servers & ssh)
 ~/.agents/skills/rex-aed/scripts/rex-restore.py --into-existing --resume-mode safe
 ```
 
-See [SKILL.md](./SKILL.md) for the complete agent workflow and recovery playbook.
+See [SKILL.md](./SKILL.md) for the complete agent workflow, onboarding policy, and recovery playbook.
 
 ## Requirements
 

@@ -4,9 +4,10 @@ description: >-
   Rex disaster-recovery ("Automated External Defibrillator") for taking protected periodic
   snapshots of the entire Rex server and restoring sessions, tabs, tiled/floating layouts,
   working directories, and running programs (agy, codex, lazyvim/nvim, pnpm/dev servers, ssh)
-  after a Rex server restart or accidental close. Use when the user asks to snapshot Rex,
-  restore Rex sessions/tabs/panes from a snapshot, check rex-aed backup status, configure
-  the periodic snapshot schedule, or recover after Rex server stops.
+  after a Rex server restart or accidental close. Use when the user asks to set up or enable
+  Rex auto-backup, protect Rex sessions from loss, snapshot Rex, restore Rex sessions/tabs/panes
+  from a snapshot, check rex-aed backup status, configure the periodic snapshot schedule, or
+  recover after Rex server stops.
 ---
 
 # rex-aed (Rex Snapshot & Disaster Recovery)
@@ -14,10 +15,12 @@ description: >-
 Use this skill to back up, inspect, and resuscitate a Rex server (sessions, tabs, split ratios,
 floating layers, working directories, and running tools).
 
-All helper scripts live in this skill's `scripts/` directory:
+All helper scripts live in the `scripts/` directory **next to this `SKILL.md`** (`<skill-dir>/scripts/`):
 - [rex-snapshot.py](./scripts/rex-snapshot.py) — take a protected snapshot
 - [rex-restore.py](./scripts/rex-restore.py) — list snapshots & restore (full rebuild or in-place)
-- [rex-aed-schedule.sh](./scripts/rex-aed-schedule.sh) — manage the macOS `launchd` periodic timer
+- [rex-aed-schedule.sh](./scripts/rex-aed-schedule.sh) — diagnose (`doctor`) and manage the macOS `launchd` periodic timer
+
+Always resolve `<skill-dir>` from the location of this `SKILL.md` file (e.g. `~/.agents/skills/rex-aed`, `~/.claude/skills/rex-aed`, or a project-local skill directory).
 
 Snapshots are stored under `~/.local/state/rex/snapshots/`:
 - `latest.json` / `latest.md` — **protected** recovery baseline (machine JSON + human/AI Markdown)
@@ -25,6 +28,19 @@ Snapshots are stored under `~/.local/state/rex/snapshots/`:
 - `pre-restart/` — permanent archives frozen automatically whenever `server.instance_id` changes (never pruned)
 - `history/` — deduplicated timestamped snapshots (retains latest 96)
 - `launchd.log` — scheduled job output
+
+## When to Start or Recommend the Periodic Snapshot Timer
+
+Disaster recovery only works if snapshots exist **before** a crash. Follow this policy whenever `rex-aed` is invoked:
+
+1. **Always start with a health check**: Run `<skill-dir>/scripts/rex-aed-schedule.sh doctor` during status checks, setup, or before/after recovery to verify `rex`, the `launchd` timer, plist path integrity, and snapshot freshness.
+2. **Install immediately when setup/protection is requested**: If the user asks to set up `rex-aed`, enable automatic backups, or protect Rex sessions, run:
+   ```bash
+   <skill-dir>/scripts/rex-aed-schedule.sh install --interval 300
+   ```
+   (`RunAtLoad=true` takes the first baseline snapshot immediately.)
+3. **Proactively offer (never silently mutate `launchd`)**: If the user invokes another workflow (inspect snapshots, manual snapshot, or right after a restore) and `doctor` reports `NEEDS_SETUP` (timer not installed) or `NEEDS_REPAIR` (plist points to a moved/missing script or is unloaded), explicitly notify the user and offer to run `install --interval 300` to enable/repair automatic 5-minute snapshots.
+4. **Snapshot before risky Rex actions**: Before restarting or upgrading the Rex server, or closing multiple sessions, proactively run `<skill-dir>/scripts/rex-snapshot.py` so the latest state is captured.
 
 ## Three-Layer Anti-Clobber Protection
 
@@ -37,49 +53,49 @@ Always uses `rex --autostart=false` so a stopped server is never silently starte
 
 ## Workflows
 
-### 1. Inspect Available Snapshots & Schedule Status
+### 1. Health Check & Inspect Available Snapshots
 
 ```bash
-~/.agents/skills/rex-aed/scripts/rex-restore.py --list
-~/.agents/skills/rex-aed/scripts/rex-aed-schedule.sh status
+<skill-dir>/scripts/rex-aed-schedule.sh doctor
+<skill-dir>/scripts/rex-restore.py --list
 ```
 
-Read `~/.local/state/rex/snapshots/latest.md` for a quick human/AI overview of every session, tab, pane, cwd, and detected resume command.
+Read `~/.local/state/rex/snapshots/latest.md` for a quick human/AI overview of every session, tab, pane, cwd, and detected resume command. If `doctor` reports `NEEDS_SETUP` or `NEEDS_REPAIR`, offer to install/repair the periodic timer.
 
 ### 2. Take a Manual Snapshot (or Accept a New Baseline)
 
 ```bash
 # Normal protected snapshot
-~/.agents/skills/rex-aed/scripts/rex-snapshot.py
+<skill-dir>/scripts/rex-snapshot.py
 
 # Explicitly accept current live state as the new latest.json baseline (bypasses post-restart guard)
-~/.agents/skills/rex-aed/scripts/rex-snapshot.py --force
+<skill-dir>/scripts/rex-snapshot.py --force
 ```
 
 ### 3. Restore After Rex Server Restart or Crash
 
-Always inspect snapshots first (`--list`) and run `--dry-run` before mutating Rex.
+Always inspect snapshots first (`doctor` + `--list`) and run `--dry-run` before mutating Rex.
 
 **Scenario A — Rex preserved sessions/tabs/layouts, but panes reset to idle `zsh`:**
 ```bash
 # 1. Preview
-~/.agents/skills/rex-aed/scripts/rex-restore.py --into-existing --resume-mode safe --dry-run
+<skill-dir>/scripts/rex-restore.py --into-existing --resume-mode safe --dry-run
 
 # 2. Resume safe interactive tools (agy, codex, lazyvim + persistence.load + Snacks explorer)
-~/.agents/skills/rex-aed/scripts/rex-restore.py --into-existing --resume-mode safe
+<skill-dir>/scripts/rex-restore.py --into-existing --resume-mode safe
 
 # Or resume everything including dev servers (pnpm dev) and ssh connections
-~/.agents/skills/rex-aed/scripts/rex-restore.py --into-existing --resume-mode all
+<skill-dir>/scripts/rex-restore.py --into-existing --resume-mode all
 ```
 `--into-existing` matches live sessions/tabs/panes and **only** sends commands to panes currently at an idle shell; busy panes are skipped.
 
 **Scenario B — Rex server started completely empty (0 sessions) or missing sessions:**
 ```bash
 # 1. Preview full rebuild
-~/.agents/skills/rex-aed/scripts/rex-restore.py --resume-mode safe --dry-run
+<skill-dir>/scripts/rex-restore.py --resume-mode safe --dry-run
 
 # 2. Rebuild sessions, tabs, split trees, floating layers, labels, cwds, focus + resume tools
-~/.agents/skills/rex-aed/scripts/rex-restore.py --resume-mode safe
+<skill-dir>/scripts/rex-restore.py --resume-mode safe
 # Use --resume-mode all to also start pnpm/ssh commands, or --resume-mode none for layout only
 ```
 
@@ -96,12 +112,15 @@ Always inspect snapshots first (`--list`) and run `--dry-run` before mutating Re
 ### 5. Manage the Periodic Schedule (macOS `launchd`)
 
 ```bash
-# Install or update interval (default: 300 seconds = 5 minutes)
-~/.agents/skills/rex-aed/scripts/rex-aed-schedule.sh install --interval 300
+# Install or update interval (default: 300 seconds = 5 minutes; takes initial snapshot on load)
+<skill-dir>/scripts/rex-aed-schedule.sh install --interval 300
 
-# Check status and recent logs
-~/.agents/skills/rex-aed/scripts/rex-aed-schedule.sh status
+# Run health check
+<skill-dir>/scripts/rex-aed-schedule.sh doctor
+
+# Check launchd status and recent logs
+<skill-dir>/scripts/rex-aed-schedule.sh status
 
 # Uninstall
-~/.agents/skills/rex-aed/scripts/rex-aed-schedule.sh uninstall
+<skill-dir>/scripts/rex-aed-schedule.sh uninstall
 ```
