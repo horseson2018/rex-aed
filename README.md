@@ -6,7 +6,7 @@
 
 <p>
   <strong>
-    Disaster recovery ("Automated External Defibrillator") for Rex servers — take protected periodic snapshots and resuscitate sessions, tabs, tiled/floating layouts, working directories, and running tools (<code>agy</code>, <code>Codex</code>, <code>LazyVim</code>, <code>pnpm</code>, <code>SSH</code>) after a restart or accidental close.
+    Disaster recovery ("Automated External Defibrillator") for <a href="https://www.superlogical.com/rex">Rex</a> servers — take protected periodic snapshots and resuscitate sessions, tabs, tiled/floating layouts, working directories, and running tools (<code>agy</code>, <code>Codex</code>, <code>LazyVim</code>, <code>pnpm</code>, <code>SSH</code>) after a restart or accidental close.
   </strong>
 </p>
 
@@ -27,7 +27,7 @@
 
 ## Why Rex-AED?
 
-When a **Rex** server restarts, crashes, or closes unexpectedly, your multi-session workspace — split layouts, floating panes, active AI coding agents, editors, and dev servers — either resets to idle shells or disappears completely.
+When a **[Rex](https://www.superlogical.com/rex)** server restarts, crashes, or closes unexpectedly, your multi-session workspace — split layouts, floating panes, active AI coding agents, editors, and dev servers — either resets to idle shells or disappears completely.
 
 **Rex-AED** continuously captures lightweight, deduplicated snapshots of your entire Rex server with **three-layer anti-clobber protection**, so post-restart empty shells can never overwrite your last healthy workspace. When disaster strikes, one command brings everything back.
 

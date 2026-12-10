@@ -6,7 +6,7 @@
 
 <p>
   <strong>
-    面向 Rex 终端服务的灾备与复苏工具（Automated External Defibrillator）——自动拍摄防覆盖定时快照，在 Rex 服务重启或意外关闭后一键恢复所有会话、标签页、分屏/悬浮布局、工作目录及运行中的工具（<code>agy</code>、<code>Codex</code>、<code>LazyVim</code>、<code>pnpm</code>、<code>SSH</code>）。
+    面向 <a href="https://www.superlogical.com/rex">Rex</a> 终端服务的灾备与复苏工具（Automated External Defibrillator）——自动拍摄防覆盖定时快照，在 Rex 服务重启或意外关闭后一键恢复所有会话、标签页、分屏/悬浮布局、工作目录及运行中的工具（<code>agy</code>、<code>Codex</code>、<code>LazyVim</code>、<code>pnpm</code>、<code>SSH</code>）。
   </strong>
 </p>
 
@@ -27,7 +27,7 @@
 
 ## 为什么需要 Rex-AED？
 
-当 **Rex** 服务重启、崩溃或意外退出时，多会话工作区里的分屏比例、悬浮层、正在协作的 AI 编程 Agent、编辑器和开发服务器往往会退回空白 `zsh` 甚至全部清空。
+当 **[Rex](https://www.superlogical.com/rex)** 服务重启、崩溃或意外退出时，多会话工作区里的分屏比例、悬浮层、正在协作的 AI 编程 Agent、编辑器和开发服务器往往会退回空白 `zsh` 甚至全部清空。
 
 **Rex-AED** 通过定时去重快照 + **三层防覆盖保护机制**，确保重启后的空壳终端绝不会冲掉你最后一份健康工作区。意外发生时，一条命令即可精准“除颤复苏”。
 
