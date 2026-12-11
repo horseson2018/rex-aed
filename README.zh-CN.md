@@ -92,17 +92,23 @@ git clone https://github.com/horseson2018/rex-aed.git ~/.agents/skills/rex-aed
 | --- | --- |
 | `latest.json` / `latest.md` | **受保护的**默认恢复基线（JSON 数据 + Markdown 概览） |
 | `latest-live.json` | 仅当防覆盖保护生效时写入的实时视图，不污染 `latest.json` |
-| `pre-restart/` | 每次检测到 `server.instance_id` 变化时自动冻结的永久归档（永不清理） |
+| `pre-restart/` | 每次检测到 `server.instance_id` 变化时自动冻结的重启前归档（默认保留最近 30 份，`--keep-pre-restart 0` 可关闭清理） |
 | `history/` | 去重后的时间戳历史快照（默认保留最近 96 份） |
 | `launchd.log` | 定时任务运行日志 |
 
 `rex-snapshot.py` 内置三道防线：
 
-1. **零活跃程序拦截**：当 `latest.json` 有活跃程序（`> 0`）而当前服务全是空闲 shell（`0`）时，拒绝覆盖 `latest.json`，改为写入 `latest-live.json`。
+1. **零活跃程序拦截**：当 `latest.json` 有活跃程序（`> 0`）而当前服务全是空闲 shell（`0`）时，拒绝覆盖 `latest.json`，改为写入 `latest-live.json`。*（保守设计说明：即使 Rex 未重启，如果你下班时手动关完了所有程序，基线也会保持冻结；若想同步空基线，收工前跑一次 `rex-snapshot.py --force` 即可，或者等下次新开程序后自动解锁。）*
 2. **重启后回退保护**：当 `server.instance_id` 变化且当前活跃程序数少于重启前时，持续锁定 `latest.json`，直到恢复数量追平或手动执行 `--force` 接受新基线。
-3. **重启前永久归档**：实例 ID 变化后的首次快照，自动将旧 `latest.json` 备份进 `pre-restart/`。
+3. **重启前归档**：实例 ID 变化后的首次快照，自动将旧 `latest.json` 备份进 `pre-restart/`（默认保留最近 30 份）。
 
 全程使用 `rex --autostart=false`，绝不会在服务关闭时误拉起空服务。
+
+## 隐私与权限保护
+
+- **最小权限落盘**：快照脚本与 `launchd` 任务默认以 `umask 077` 运行，目录权限 `0700`、快照文件权限 `0600`（`rex-aed-schedule.sh doctor` 会自动巡检权限）。
+- **默认不保存终端屏幕内容**：`--tail-lines` 默认值为 `0`，避免把终端输出中的 token、ID 或内部日志写入磁盘；如需记录远端 SSH 上下文，可通过 `--tail-lines 25` 或环境变量 `REX_AED_TAIL_LINES=25` 按需开启。
+- **保留数量可控**：`history/` 默认保留最近 `96` 份（`--keep`），`pre-restart/` 默认保留最近 `30` 份（`--keep-pre-restart`，设为 `0` 禁用清理）。
 
 ## 自动恢复支持矩阵
 
@@ -119,7 +125,7 @@ git clone https://github.com/horseson2018/rex-aed.git ~/.agents/skills/rex-aed
 | 脚本 | 常用参数 / 子命令 |
 | --- | --- |
 | `scripts/rex-aed-schedule.sh` | `doctor` · `install [--interval 300]` · `status` · `run [--force]` · `uninstall` |
-| `scripts/rex-snapshot.py` | `[--force]` · `[--force-history]` · `[--keep 96]` · `[--quiet]` |
+| `scripts/rex-snapshot.py` | `[--force]` · `[--force-history]` · `[--keep 96]` · `[--keep-pre-restart 30]` · `[--tail-lines 0]` · `[--quiet]` |
 | `scripts/rex-restore.py` | `--list` · `--dry-run` · `--into-existing` · `--resume-mode none\|safe\|all` · `--session <label>` · `--tab <label>` · `--snapshot <path>` |
 
 完整 Agent 协作流程、首次配置引导策略与恢复后核验指南请参阅 [SKILL.md](./SKILL.md)。

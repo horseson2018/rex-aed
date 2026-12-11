@@ -66,7 +66,9 @@ case "$cmd" in
     done
 
     PYTHON_BIN="$(find_python)"
+    umask 077
     mkdir -p "$HOME/Library/LaunchAgents" "$SNAP_DIR"
+    chmod 700 "$(dirname "$SNAP_DIR")" "$SNAP_DIR"
     chmod +x "$SNAPSHOT_SCRIPT" "$SCRIPT_DIR/rex-restore.py"
 
     cat > "$PLIST_PATH" <<PLIST
@@ -90,6 +92,9 @@ case "$cmd" in
     <key>HOME</key>
     <string>${HOME}</string>
   </dict>
+
+  <key>Umask</key>
+  <integer>63</integer>
 
   <key>StartInterval</key>
   <integer>${INTERVAL}</integer>
@@ -196,12 +201,37 @@ if live.is_file():
     try:
         ldata = json.loads(live.read_text(encoding="utf-8"))
         ls = ldata.get("summary") or {}
+        live_active = ls.get("active_program_count", "?")
+        prev_inst = str((data.get("server") or {}).get("instance_id") or "")
+        live_inst = str((ldata.get("server") or {}).get("instance_id") or "")
         print(
             f"[warn] anti-clobber protection ACTIVE: latest-live.json ({str(ldata.get('captured_at',''))[:19]}, "
-            f"active={ls.get('active_program_count','?')}) blocked from overwriting latest.json"
+            f"active={live_active}) blocked from overwriting latest.json"
         )
+        if prev_inst and live_inst and prev_inst == live_inst and live_active == 0:
+            print(
+                "       -> zero-active guard on same Rex instance: if you intentionally closed all programs "
+                "(e.g. end of day), run `rex-snapshot.py --force` to accept the idle baseline"
+            )
+        else:
+            print(
+                "       -> post-restart guard: restore sessions first, or run `rex-snapshot.py --force` "
+                "to accept the current live state as the new baseline"
+            )
     except Exception:
         print("[warn] anti-clobber protection ACTIVE: latest-live.json present")
+
+import stat
+snap_dir = latest.parent
+dir_mode = stat.S_IMODE(snap_dir.stat().st_mode)
+file_mode = stat.S_IMODE(latest.stat().st_mode)
+if (dir_mode & 0o077) or (file_mode & 0o077):
+    print(
+        f"[warn] overly permissive snapshot permissions (dir={oct(dir_mode)}, latest.json={oct(file_mode)}); "
+        f"recommend `chmod 700 {snap_dir.parent} {snap_dir}` and `chmod 600` on snapshot files"
+    )
+else:
+    print(f"[ok]   snapshot permissions restricted (dir={oct(dir_mode)}, latest.json={oct(file_mode)})")
 PY
       if [[ -f "$LATEST_LIVE" ]]; then
         GUARD_ACTIVE=1

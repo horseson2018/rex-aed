@@ -92,17 +92,23 @@ All snapshots are stored under `~/.local/state/rex/snapshots/`:
 | --- | --- |
 | `latest.json` / `latest.md` | **Protected** recovery baseline (machine JSON + human/AI Markdown overview) |
 | `latest-live.json` | Live view written only when protection blocks overwriting `latest.json` |
-| `pre-restart/` | Permanent archives frozen automatically whenever `server.instance_id` changes (never pruned) |
+| `pre-restart/` | Archives frozen automatically whenever `server.instance_id` changes (retains latest 30 by default; `--keep-pre-restart 0` disables pruning) |
 | `history/` | Deduplicated timestamped snapshots (retains latest 96) |
 | `launchd.log` | Periodic scheduler log output |
 
 How protection works automatically in `rex-snapshot.py`:
 
-1. **Zero-active guard**: If `latest.json` has active programs (`> 0`) and the live server has `0` active programs, refuses to overwrite `latest.json` and writes `latest-live.json` instead.
+1. **Zero-active guard**: If `latest.json` has active programs (`> 0`) and the live server has `0` active programs, refuses to overwrite `latest.json` and writes `latest-live.json` instead. *(Intentional tradeoff: if you manually close all programs at end of day and want to clear the old baseline, run `rex-snapshot.py --force`; otherwise `latest.json` stays frozen until you launch a new program or run `--force`.)*
 2. **Post-restart regression guard**: If `server.instance_id` changed and live active programs are fewer than before, keeps `latest.json` protected until recovery catches up (or you explicitly accept the new baseline with `--force`).
-3. **Permanent pre-restart archive**: On the first snapshot after an instance change, copies the previous `latest.json` into `pre-restart/`.
+3. **Pre-restart archive**: On the first snapshot after an instance change, copies the previous `latest.json` into `pre-restart/` (retains latest 30 by default).
 
 Always invokes `rex --autostart=false` so a stopped server is never silently booted as an empty server.
+
+## Privacy & Permissions
+
+- **Strict file permissions**: Snapshots and logs are created with `umask 077` (`0700` directories, `0600` files), verified automatically by `rex-aed-schedule.sh doctor`.
+- **No terminal scrollback by default**: `--tail-lines` defaults to `0` so raw terminal output (tokens, chat IDs, private logs) is never written to disk unless you opt in via `--tail-lines 25` or `REX_AED_TAIL_LINES=25`.
+- **Bounded retention**: `history/` keeps the latest `96` snapshots (`--keep`) and `pre-restart/` keeps the latest `30` archives (`--keep-pre-restart`; pass `0` to disable pruning).
 
 ## Auto-Resume Support
 
@@ -119,7 +125,7 @@ Always invokes `rex --autostart=false` so a stopped server is never silently boo
 | Script | Common Commands |
 | --- | --- |
 | `scripts/rex-aed-schedule.sh` | `doctor` · `install [--interval 300]` · `status` · `run [--force]` · `uninstall` |
-| `scripts/rex-snapshot.py` | `[--force]` · `[--force-history]` · `[--keep 96]` · `[--quiet]` |
+| `scripts/rex-snapshot.py` | `[--force]` · `[--force-history]` · `[--keep 96]` · `[--keep-pre-restart 30]` · `[--tail-lines 0]` · `[--quiet]` |
 | `scripts/rex-restore.py` | `--list` · `--dry-run` · `--into-existing` · `--resume-mode none\|safe\|all` · `--session <label>` · `--tab <label>` · `--snapshot <path>` |
 
 See [SKILL.md](./SKILL.md) for the complete AI agent workflow, onboarding rules, and post-restore verification guide.

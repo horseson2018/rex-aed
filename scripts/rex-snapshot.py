@@ -21,7 +21,8 @@ Three-layer anti-clobber protection for `latest.json` / `latest.md`:
      live active_program_count < previous active_program_count, refuse to overwrite latest.json
      until recovery catches up (>= previous count) or user passes --force.
   3. Permanent pre-restart archive: The first time a server.instance_id change is detected,
-     copy the old latest.json into snapshots/pre-restart/ (never pruned by history rotation).
+     copy the old latest.json into snapshots/pre-restart/ (retains latest 30 by default;
+     pass --keep-pre-restart 0 to disable pruning).
 """
 
 from __future__ import annotations
@@ -394,7 +395,7 @@ def count_active_programs(snapshot: dict[str, Any]) -> int:
     return total
 
 
-def collect_snapshot(rex_bin: str, tail_count: int = 25) -> dict[str, Any]:
+def collect_snapshot(rex_bin: str, tail_count: int = 0) -> dict[str, Any]:
     whoami = rex_json(rex_bin, ["whoami", "--json"])
     ls_out = rex_json(rex_bin, ["ls", "--json"])
     sessions_raw = ls_out.get("sessions") or []
@@ -449,9 +450,12 @@ def collect_snapshot(rex_bin: str, tail_count: int = 25) -> dict[str, Any]:
             except Exception:
                 size_obj = {}
 
-            cap = rex_text(rex_bin, ["capture", "-s", sid, "-b", bid, "--trim"])
-            non_empty = [ln.rstrip() for ln in cap.splitlines() if ln.strip()]
-            tail = non_empty[-tail_count:] if non_empty else []
+            if tail_count > 0:
+                cap = rex_text(rex_bin, ["capture", "-s", sid, "-b", bid, "--trim"])
+                non_empty = [ln.rstrip() for ln in cap.splitlines() if ln.strip()]
+                tail = non_empty[-tail_count:] if non_empty else []
+            else:
+                tail = []
 
             title = str(title_obj.get("title") or "") if isinstance(title_obj, dict) else ""
             cwd = parse_pwd_uri(pwd_obj, proc)
@@ -632,17 +636,38 @@ def render_markdown(snapshot: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def ensure_private_dir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
 def atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(path.parent)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     os.replace(tmp, path)
 
 
-def prune_history(history_dir: Path, keep: int) -> None:
-    if keep <= 0 or not history_dir.is_dir():
+def prune_files(directory: Path, pattern: str, keep: int) -> None:
+    if keep <= 0 or not directory.is_dir():
         return
-    files = sorted(history_dir.glob("rex-snapshot-*.json"))
+    files = sorted(directory.glob(pattern))
     excess = len(files) - keep
     for old in files[: max(0, excess)]:
         try:
@@ -651,18 +676,32 @@ def prune_history(history_dir: Path, keep: int) -> None:
             pass
 
 
-def archive_pre_restart(prev_path: Path, prev_snap: dict[str, Any], pre_restart_dir: Path) -> Path | None:
+def prune_history(history_dir: Path, keep: int) -> None:
+    prune_files(history_dir, "rex-snapshot-*.json", keep)
+
+
+def prune_pre_restart(pre_restart_dir: Path, keep: int) -> None:
+    prune_files(pre_restart_dir, "rex-pre-restart-*.json", keep)
+
+
+def archive_pre_restart(
+    prev_path: Path,
+    prev_snap: dict[str, Any],
+    pre_restart_dir: Path,
+    keep_pre_restart: int = 30,
+) -> Path | None:
     """
     Archive the previous latest.json into pre-restart/ once per old server instance_id.
-    Files in pre-restart/ are never pruned automatically.
+    Retains the latest `keep_pre_restart` archives (0 disables pruning).
     """
     prev_inst = str((prev_snap.get("server") or {}).get("instance_id") or "unknown")
     short_inst = prev_inst[:8]
-    pre_restart_dir.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(pre_restart_dir)
 
     # Deduplicate per old server instance_id
     existing = list(pre_restart_dir.glob(f"rex-pre-restart-*-{short_inst}.json"))
     if existing:
+        prune_pre_restart(pre_restart_dir, keep_pre_restart)
         return existing[0]
 
     captured_raw = str(prev_snap.get("captured_at") or "")
@@ -670,6 +709,7 @@ def archive_pre_restart(prev_path: Path, prev_snap: dict[str, Any], pre_restart_
     ts_fmt = f"{ts[:8]}-{ts[8:14]}" if len(ts) == 14 else ts
     dest = pre_restart_dir / f"rex-pre-restart-{ts_fmt}-{short_inst}.json"
     atomic_write_text(dest, prev_path.read_text(encoding="utf-8"))
+    prune_pre_restart(pre_restart_dir, keep_pre_restart)
     return dest
 
 
@@ -732,6 +772,12 @@ def print_schedule_tip_if_missing() -> None:
 
 
 def main() -> int:
+    os.umask(0o077)
+    try:
+        default_tail_lines = max(0, int(os.environ.get("REX_AED_TAIL_LINES", "0")))
+    except ValueError:
+        default_tail_lines = 0
+
     parser = argparse.ArgumentParser(description="rex-aed: take a protected recovery snapshot of Rex.")
     parser.add_argument(
         "--out-dir",
@@ -745,10 +791,19 @@ def main() -> int:
         help="Maximum number of timestamped history JSON files to keep (default: 96)",
     )
     parser.add_argument(
+        "--keep-pre-restart",
+        type=int,
+        default=30,
+        help="Maximum number of pre-restart archives to keep; 0 disables pruning (default: 30)",
+    )
+    parser.add_argument(
         "--tail-lines",
         type=int,
-        default=25,
-        help="Number of non-empty terminal tail lines to capture per pane (default: 25)",
+        default=default_tail_lines,
+        help=(
+            "Number of non-empty terminal tail lines to capture per pane "
+            "(default: 0 for privacy; override via --tail-lines N or REX_AED_TAIL_LINES=N)"
+        ),
     )
     parser.add_argument(
         "--force",
@@ -768,6 +823,9 @@ def main() -> int:
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir).expanduser()
+    if out_dir.parent.name == "rex":
+        ensure_private_dir(out_dir.parent)
+    ensure_private_dir(out_dir)
     history_dir = out_dir / "history"
     pre_restart_dir = out_dir / "pre-restart"
     latest_json_path = out_dir / "latest.json"
@@ -777,7 +835,7 @@ def main() -> int:
 
     try:
         rex_bin = find_rex_bin()
-        snapshot = collect_snapshot(rex_bin, tail_count=args.tail_lines)
+        snapshot = collect_snapshot(rex_bin, tail_count=max(0, args.tail_lines))
     except Exception as exc:
         print(f"[rex-aed] skipped: {exc}", file=sys.stderr)
         return 0  # Avoid launchd error storms when Rex server is stopped
@@ -793,7 +851,9 @@ def main() -> int:
 
     archived_path: Path | None = None
     if should_archive and prev_snap is not None and latest_json_path.is_file():
-        archived_path = archive_pre_restart(latest_json_path, prev_snap, pre_restart_dir)
+        archived_path = archive_pre_restart(
+            latest_json_path, prev_snap, pre_restart_dir, keep_pre_restart=args.keep_pre_restart
+        )
 
     json_text = json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n"
 
